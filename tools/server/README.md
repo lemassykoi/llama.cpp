@@ -1142,7 +1142,7 @@ Same as the `/v1/embeddings` endpoint.
 
 ### GET `/slots`: Returns the current slots processing state
 
-This endpoint is enabled by default and can be disabled with `--no-slots`. It can be used to query various per-slot metrics, such as speed, processed tokens, sampling parameters, etc.
+This endpoint is enabled by default and can be disabled with `--no-slots`. It can be used to query various per-slot metrics, such as speed, processed tokens, sampling parameters, etc. Each slot includes a `phase` field with values `idle`, `prefill`, `thinking`, `writing`, or `unknown`. The field is derived from slot state and the reasoning tracker; unsupported or ambiguous states return `unknown`.
 
 If query param `?fail_on_no_slot=1` is set, this endpoint will respond with status code 503 if there is no available slots.
 
@@ -1159,6 +1159,7 @@ If query param `?fail_on_no_slot=1` is set, this endpoint will respond with stat
     "n_ctx": 65536,
     "speculative": false,
     "is_processing": true,
+    "phase": "thinking",
     "params": {
       "n_predict": -1,
       "seed": 4294967295,

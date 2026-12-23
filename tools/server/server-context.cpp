@@ -138,16 +138,28 @@ static std::vector<llama_token> server_sample_and_accept_synth(
     return result;
 }
 
-// state diagram: https://github.com/ggml-org/llama.cpp/pull/9283
-enum slot_state {
-    SLOT_STATE_IDLE,
-    SLOT_STATE_WAIT_OTHER, // after assigning a task, but waiting for the parent or donor slot to process prompt
-    SLOT_STATE_STARTED,    // after assigning a task and about to process prompt
-    SLOT_STATE_PROCESSING_PROMPT,
-    SLOT_STATE_DONE_PROMPT,
-    SLOT_STATE_GENERATING,
-    SLOT_STATE_PREEMPTED,  // KV cells freed because the cache was full
-};
+std::string server_slot_phase(slot_state state, server_task_type type, bool reasoning_done, bool reasoning_known) {
+    if (state == SLOT_STATE_IDLE) {
+        return "idle";
+    }
+    if (type != SERVER_TASK_TYPE_COMPLETION && type != SERVER_TASK_TYPE_INFILL) {
+        return "unknown";
+    }
+    switch (state) {
+        case SLOT_STATE_WAIT_OTHER:
+        case SLOT_STATE_STARTED:
+        case SLOT_STATE_PROCESSING_PROMPT:
+        case SLOT_STATE_DONE_PROMPT:
+            return "prefill";
+        case SLOT_STATE_GENERATING:
+            if (!reasoning_known) {
+                return "unknown";
+            }
+            return reasoning_done ? "writing" : "thinking";
+        default:
+            return "unknown";
+    }
+}
 
 struct server_slot; // forward declaration
 
@@ -627,6 +639,22 @@ struct server_slot {
         return state != SLOT_STATE_IDLE;
     }
 
+    std::string phase() const {
+        const server_task *ptask = task ? task.get() : task_prev.get();
+        if (!ptask) {
+            return state == SLOT_STATE_IDLE ? "idle" : "unknown";
+        }
+        // Content-only completion and infill have no reasoning phase even when
+        // the server-wide reasoning format is set. Chat requests with missing
+        // marker configuration remain unknown instead of guessing writing.
+        const bool reasoning_requested = ptask->params.chat_format != COMMON_CHAT_FORMAT_CONTENT_ONLY
+            && ptask->params.reasoning_format != COMMON_REASONING_FORMAT_NONE;
+        const bool reasoning_known = !reasoning_requested
+            || (reasoning_tracker.configured && !reasoning_tracker.phase_ambiguous);
+        const bool reasoning_done = !reasoning_requested || reasoning_tracker.done;
+        return server_slot_phase(state, ptask->type, reasoning_done, reasoning_known);
+    }
+
     bool can_speculate() const {
         return !!spec;
     }
@@ -906,6 +934,7 @@ struct server_slot {
             {"n_ctx",         n_ctx},
             {"speculative",   can_speculate()},
             {"is_processing", is_processing()},
+            {"phase",         phase()},
         };
 
         const auto & ptask = task ? task : task_prev;

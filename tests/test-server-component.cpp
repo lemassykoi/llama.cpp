@@ -2,6 +2,7 @@
 
 #include "../tools/server/server-chat.h"
 #include "../tools/server/server-common.h"
+#include "../tools/server/server-context.h"
 #include "../tools/server/server-decision.h"
 #include "../tools/server/server-queue.h"
 #include "../tools/server/server-realtime.h"
@@ -1877,11 +1878,15 @@ static void test_server_slot_sched_paused(testing & t) {
         slots[2].is_paused = false;
         t.assert_equal("the request resumed, a new request takes the idle slot", 0, sched.select(slots, task, {}, nullptr).id_slot);
     });
+}
+
 static void test_reasoning_timings(testing & t) {
     server_reasoning_tracker tracker;
     t.assert_true("disabled tracker", !tracker.accept(10));
 
     tracker.init({10}, {{20, 21}, {30}}, {1, 10});
+    t.assert_true("valid tracker configured", tracker.configured);
+    t.assert_true("ordered prefill is not ambiguous", !tracker.phase_ambiguous);
     t.assert_true("prefilled reasoning", tracker.accept(11));
     t.assert_true("partial closing marker", tracker.accept(20));
     t.assert_true("overlapping closing marker", tracker.accept(20));
@@ -1897,9 +1902,15 @@ static void test_reasoning_timings(testing & t) {
     tracker.init({10}, {{20, 21}}, {10, 20, 21});
     t.assert_true("reasoning disabled in prefill", !tracker.accept(99));
     tracker.init({}, {{20}}, {});
+    t.assert_true("missing start marker disables phase tracking", !tracker.configured);
     t.assert_true("missing start marker", !tracker.accept(10));
     tracker.init({10}, {{}}, {10});
+    t.assert_true("missing end marker disables phase tracking", !tracker.configured);
     t.assert_true("missing end marker", !tracker.accept(11));
+    tracker.init({10}, {{20, 21}}, {20, 21});
+    t.assert_true("end-only prefill is ambiguous", tracker.phase_ambiguous);
+    tracker = {};
+    t.assert_true("reset clears phase ambiguity", !tracker.phase_ambiguous && !tracker.configured);
 
     server_slot_stats stats;
     stats.t_start = 500;
@@ -1996,6 +2007,19 @@ static void test_speculative_reasoning_timings(testing & t) {
     t.assert_true("reset clears speculative phase stats", !stats.to_json().contains("reasoning"));
 }
 
+static void test_slot_phase(testing & t) {
+    t.assert_equal("idle", "idle", server_slot_phase(SLOT_STATE_IDLE, SERVER_TASK_TYPE_COMPLETION, true, false));
+    t.assert_equal("wait other", "prefill", server_slot_phase(SLOT_STATE_WAIT_OTHER, SERVER_TASK_TYPE_COMPLETION, false, false));
+    t.assert_equal("started", "prefill", server_slot_phase(SLOT_STATE_STARTED, SERVER_TASK_TYPE_COMPLETION, false, false));
+    t.assert_equal("processing prompt", "prefill", server_slot_phase(SLOT_STATE_PROCESSING_PROMPT, SERVER_TASK_TYPE_COMPLETION, false, false));
+    t.assert_equal("done prompt", "prefill", server_slot_phase(SLOT_STATE_DONE_PROMPT, SERVER_TASK_TYPE_COMPLETION, false, false));
+    t.assert_equal("thinking", "thinking", server_slot_phase(SLOT_STATE_GENERATING, SERVER_TASK_TYPE_COMPLETION, false, true));
+    t.assert_equal("writing", "writing", server_slot_phase(SLOT_STATE_GENERATING, SERVER_TASK_TYPE_COMPLETION, true, true));
+    t.assert_equal("unknown reasoning state", "unknown", server_slot_phase(SLOT_STATE_GENERATING, SERVER_TASK_TYPE_COMPLETION, true, false));
+    t.assert_equal("non-generation task", "unknown", server_slot_phase(SLOT_STATE_GENERATING, SERVER_TASK_TYPE_EMBEDDING, false, true));
+    t.assert_equal("unknown state", "unknown", server_slot_phase(static_cast<slot_state>(999), SERVER_TASK_TYPE_COMPLETION, false, true));
+}
+
 int main(int argc, char ** argv) {
     testing t;
 
@@ -2039,6 +2063,7 @@ int main(int argc, char ** argv) {
     t.test("responses_truncated_tool",        [](testing & t) { test_responses_tool_output_items(t, STOP_TYPE_LIMIT_TOKEN, 1); });
     t.test("responses_truncated_item_status", test_responses_truncated_item_status);
     t.test("responses_time_limit",            test_responses_time_limit);
+    t.test("slot_phase", test_slot_phase);
     t.test("reasoning_timings", test_reasoning_timings);
     t.test("speculative_reasoning_timings", test_speculative_reasoning_timings);
 

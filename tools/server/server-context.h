@@ -11,6 +11,19 @@
 #include <mutex>
 #include <set>
 
+// state diagram: https://github.com/ggml-org/llama.cpp/pull/9283
+enum slot_state {
+    SLOT_STATE_IDLE,
+    SLOT_STATE_WAIT_OTHER, // after assigning a task, but waiting for the parent or donor slot to process prompt
+    SLOT_STATE_STARTED,    // after assigning a task and about to process prompt
+    SLOT_STATE_PROCESSING_PROMPT,
+    SLOT_STATE_DONE_PROMPT,
+    SLOT_STATE_GENERATING,
+    SLOT_STATE_PREEMPTED,  // KV cells freed because the cache was full
+};
+
+std::string server_slot_phase(slot_state state, server_task_type type, bool reasoning_done, bool reasoning_known);
+
 struct server_context_impl; // private implementation
 struct mtmd_helper_video_decoder; // see mtmd-helper.h
 

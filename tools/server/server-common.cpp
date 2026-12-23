@@ -197,6 +197,18 @@ void server_slot_stats::update_reasoning() {
     n_draft_accepted_reasoning = n_draft_accepted;
 }
 
+static size_t server_find_token_sequence(const llama_tokens & tokens, const llama_tokens & sequence) {
+    if (sequence.empty() || sequence.size() > tokens.size()) {
+        return tokens.size();
+    }
+    for (size_t i = 0; i + sequence.size() <= tokens.size(); ++i) {
+        if (std::equal(sequence.begin(), sequence.end(), tokens.begin() + i)) {
+            return i;
+        }
+    }
+    return tokens.size();
+}
+
 void server_reasoning_tracker::init(const llama_tokens & start_tokens, const std::vector<llama_tokens> & end_tokens, const llama_tokens & prefill) {
     *this = {};
     if (start_tokens.empty()) {
@@ -225,13 +237,25 @@ void server_reasoning_tracker::init(const llama_tokens & start_tokens, const std
     start = common_aho_corasick(std::move(start_trie));
     end = common_aho_corasick(std::move(end_trie));
     done = false;
+    configured = true;
+
+    // A closing marker without a preceding opening marker does not establish
+    // whether generation is still reasoning or has already entered the answer.
+    // Keep the timing tracker usable, but do not invent a live phase for it.
+    const size_t start_pos = server_find_token_sequence(prefill, start_tokens);
+    size_t end_pos = prefill.size();
+    for (const auto & sequence : end_tokens) {
+        end_pos = std::min(end_pos, server_find_token_sequence(prefill, sequence));
+    }
+    phase_ambiguous = end_pos < prefill.size() && end_pos <= start_pos;
+
     for (llama_token token : prefill) {
         accept(token);
     }
 }
 
 bool server_reasoning_tracker::accept(llama_token token) {
-    if (done) {
+    if (!configured || done) {
         return false;
     }
     if (!active) {

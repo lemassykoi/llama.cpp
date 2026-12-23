@@ -207,10 +207,82 @@ def test_metrics_slots_idle_after_completion():
     assert res.status_code == 200
     for slot in res.body:
         assert slot["is_processing"] is False
+        assert slot["phase"] == "idle"
         if "next_token" in slot:
             # the budget of the finished task must not leak into the idle slot
             assert slot["next_token"][0]["n_remain"] == -1
             assert slot["next_token"][0]["n_decoded"] == 0
+
+
+def test_slots_phase_during_reasoning_generation():
+    global server
+    server = ServerPreset.small_test()
+    server.server_slots = True
+    server.n_slots = 1
+    server.jinja = True
+    server.reasoning_format = "deepseek"
+    with open("../../../models/templates/Qwen-Qwen3-0.6B.jinja", encoding="utf-8") as template:
+        server.chat_template = template.read() + "{% if add_generation_prompt and enable_thinking|default(true) %}<think>\n{% endif %}"
+    server.start()
+    body = {
+        "messages": [{"role": "user", "content": "What is 1+1?"}],
+        "stream": True,
+        "max_tokens": 128,
+        "reasoning_budget_tokens": 32,
+        "ignore_eos": True,
+        "chat_template_kwargs": {"enable_thinking": True},
+    }
+    phases = set()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(lambda: list(server.make_stream_request("POST", "/chat/completions", data=body)))
+        deadline = time.time() + 15
+        while time.time() < deadline and not future.done():
+            res = server.make_request("GET", "/slots")
+            assert res.status_code == 200
+            assert isinstance(res.body, list)
+            phases.update(slot["phase"] for slot in res.body if slot["is_processing"])
+            time.sleep(0.001)
+        future.result()
+    assert phases <= {"prefill", "thinking", "writing"}
+    assert "thinking" in phases
+    assert "writing" in phases
+
+
+def test_slots_phase_parallel_and_reset():
+    global server
+    server = ServerPreset.tinyllama2()
+    server.server_slots = True
+    server.n_slots = 2
+    server.n_predict = 256
+    server.start()
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(lambda prompt=prompt: list(server.make_stream_request("POST", "/completion", data={
+                "prompt": prompt,
+                "n_predict": 256,
+                "stream": True,
+            })))
+            for prompt in ("Write a very long book.", "Write another poem.")
+        ]
+        saw_parallel = False
+        saw_writing = False
+        deadline = time.time() + 15
+        while time.time() < deadline and not all(future.done() for future in futures):
+            res = server.make_request("GET", "/slots")
+            assert res.status_code == 200
+            assert isinstance(res.body, list)
+            active = [slot for slot in res.body if slot["is_processing"]]
+            if len(active) == 2:
+                saw_parallel = True
+                assert all(slot["phase"] in {"prefill", "writing"} for slot in active)
+                saw_writing = saw_writing or all(slot["phase"] == "writing" for slot in active)
+            time.sleep(0.001)
+        for future in futures:
+            future.result()
+    assert saw_parallel
+    assert saw_writing
+    final_slots = server.make_request("GET", "/slots").body
+    assert all(not slot["is_processing"] and slot["phase"] == "idle" for slot in final_slots)
 
 
 def test_metrics_embedding_prompt_is_counted():

@@ -563,6 +563,8 @@ struct server_reasoning_tracker {
     size_t end_state = 0;
     bool active = false;
     bool done = true;
+    bool configured = false; // true only when both reasoning marker tries are available
+    bool phase_ambiguous = false; // end-only or otherwise unclear prefill reasoning state
 
     void init(const llama_tokens & start_tokens, const std::vector<llama_tokens> & end_tokens, const llama_tokens & prefill);
     bool accept(llama_token token);
