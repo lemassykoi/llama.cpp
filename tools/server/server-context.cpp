@@ -944,6 +944,12 @@ struct server_slot {
             res["n_prompt_tokens"]           = (int32_t) prompt.tokens.size();
             res["n_prompt_tokens_processed"] = stats.n_prompt_processed;
             res["n_prompt_tokens_cache"]     = stats.n_prompt_cached;
+            if (ptask->tokens.has_mtmd) {
+                const int64_t elapsed_us = stats.t_start > 0 ? ggml_time_us() - stats.t_start : 0;
+                res["prefill_elapsed_ms"]  = elapsed_us > 0 ? elapsed_us / 1000.0 : 0.0;
+                res["prefill_total_tokens"] = ptask->n_tokens();
+                res["prefill_cached_tokens"] = stats.n_prompt_cached;
+            }
             res["params"] = ptask->params.to_json(only_metrics);
             res["next_token"] = json::array({
                 {

@@ -1144,6 +1144,8 @@ Same as the `/v1/embeddings` endpoint.
 
 This endpoint is enabled by default and can be disabled with `--no-slots`. It can be used to query various per-slot metrics, such as speed, processed tokens, sampling parameters, etc. Each slot includes a `phase` field with values `idle`, `prefill`, `thinking`, `writing`, or `unknown`. The field is derived from slot state and the reasoning tracker; unsupported or ambiguous states return `unknown`.
 
+Multimodal tasks also include `prefill_elapsed_ms`, `prefill_total_tokens`, and `prefill_cached_tokens`. These allow clients to compute average wall-clock uncached prefill TPS while synchronous multimodal encoding is in progress; `n_prompt_tokens_processed` may only advance after encoding completes.
+
 If query param `?fail_on_no_slot=1` is set, this endpoint will respond with status code 503 if there is no available slots.
 
 **Response format**
